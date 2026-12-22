@@ -35,7 +35,7 @@ async def test_all_blocks_energy_and_params_readable(client):
 
 async def test_block_values_round_trip(client):
     glob = await client.read_block("sGlobal")
-    assert glob["collector_temp"] == -60.0
+    assert glob["collector_temp"] is None  # -60 °C marker = sensor not connected
     assert glob["low_pressure_sensor"] is True
     assert glob["pressure_low"] == 11.98
     fault = await client.read_block("sLast10errors")

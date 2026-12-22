@@ -69,6 +69,26 @@ def test_reads_are_open():
     assert "blocks" in client.get("/api/meta").json()
 
 
+def test_unsupported_registers_read_as_null():
+    from thzprotocol import ThzUnknownRegisterError
+
+    client, stub = make()
+
+    async def read_param(key):
+        if key == "heating_rel_power":
+            raise ThzUnknownRegisterError("unknown")
+        return 1
+
+    stub.read_param = read_param
+    params = client.get("/api/params").json()
+    assert params["heating_rel_power"] is None
+    assert params["p04_dhw_temp_day"] == 1
+    assert (
+        client.get("/api/meta").json()["params"]["heating_rel_power"]["writable"]
+        is False
+    )
+
+
 def test_unknown_keys_404():
     client, _ = make()
     assert client.get("/api/blocks/nope").status_code == 404

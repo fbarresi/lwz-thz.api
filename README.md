@@ -85,6 +85,12 @@ Reads are open; writes need HTTP Basic auth.
 `manual`, `emergency`). Out-of-range values return 422; device unavailable 503;
 device/protocol errors 502.
 
+`/api/params` and `/api/energy` list every register, including cooling
+parameters and read-only status/setup values (`writable: false` in
+`/api/meta`; writing them returns 422). A register the unit does not have reads
+as `null`, and an unconnected sensor (-60 °C) reads as `null` in blocks. Reads
+are retried once on timeout/checksum errors; writes never are.
+
 ```bash
 curl localhost:8000/api/blocks/sGlobal
 curl -u admin:change-me -X PUT -H 'content-type: application/json' \

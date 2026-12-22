@@ -180,7 +180,7 @@ function energyPanel(sec) {
   const load = () => guarded(async () => {
     const data = await api("/api/energy");
     const t = h("table");
-    for (const [k, v] of Object.entries(data)) t.append(h("tr", {}, h("th", {}, k), h("td", { class: "v" }, `${v.value} ${v.unit}`)));
+    for (const [k, v] of Object.entries(data)) t.append(h("tr", {}, h("th", {}, k), h("td", { class: "v" }, v.value === null ? "n/a" : `${v.value} ${v.unit}`)));
     out.replaceChildren(t);
   });
   sec.append(h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: load }, "Refresh")), out);
@@ -195,6 +195,10 @@ function paramsPanel(sec) {
     const t = h("table");
     for (const [k, v] of Object.entries(data)) {
       const def = meta.params[k];
+      if (v === null || !def.writable) {
+        t.append(h("tr", {}, h("th", {}, k), h("td", { class: "v" }, v === null ? "n/a" : String(v)), h("td", { class: "mut" }, v === null ? "not supported" : "read only"), h("td")));
+        continue;
+      }
       let input;
       if (def.type === "2opmode") {
         input = h("select", {}, ...["emergency", "standby", "day", "setback", "dhw", "automatic", "manual"].map(m => h("option", {}, m)));

@@ -35,7 +35,14 @@ from .mappings import FAULT_CODES, OP_MODE_HC, SEASON_MODE, WEEKDAY
 from .programs import PROGRAM_SLOTS, encode_slot
 from .registers import BLOCKS, ENERGY, BlockDef, FieldDef
 from .transport import Transport
-from .writeparams import ALL_PARAMS, CLOCK_PARAMS, decode_value, encode_value
+from .writeparams import (
+    ALL_PARAMS,
+    CLOCK_PARAMS,
+    WriteParamDef,
+    WriteType,
+    decode_value,
+    encode_value,
+)
 
 _ERR_CRC = bytes((0x01, 0x02))
 _ERR_UNKNOWN_COMMAND = bytes((0x01, 0x03))
@@ -66,6 +73,31 @@ _PARAM_DEFAULTS: dict[str, float | str] = {
     "p49_summer_mode_temp": 18.0,
     "p50_summer_mode_hysteresis": 2.0,
     "p83_dhw_temp_solar": 60.0,
+    # Read-only status and setup values (a THZ 504 as seen in upstream issue #10).
+    "heating_rel_power": 37,
+    "compressor_rel_power": 16,
+    "compressor_speed_069c": 50,
+    "compressor_speed_069d": 45,
+    "dew_point_hc1": 8.6,
+    "p37_airflow_inlet_stage1": 120,
+    "p38_airflow_inlet_stage2": 145,
+    "p39_airflow_inlet_stage3": 247,
+    "p40_airflow_outlet_stage1": 132,
+    "p41_airflow_outlet_stage2": 153,
+    "p42_airflow_outlet_stage3": 260,
+    "p03_room_temp_standby_hc1": 10.0,
+    "p06_dhw_temp_standby": 10.0,
+    "p33_booster_timeout_dhw": 180,
+    "p35_pasteurisation_interval": 30,
+    "p35_pasteurisation_temp": 40.0,
+    "p36_dhw_max_time": 6,
+    "p54_min_pump_cycles": 1,
+    "p55_max_pump_cycles": 48,
+    "p77_out_temp_filter_time": 6,
+    "p99_dhw_max_flow_temp": 75.0,
+    "p99_hc1_max_flow_temp": 40.0,
+    "set_humidity_min": 50,
+    "set_humidity_max": 60,
 }
 
 _PROGRAM_DEFAULTS = {
@@ -82,6 +114,7 @@ _ENERGY_DEFAULTS = {
     "electr_hc_total": 2400,
     "electr_dhw_day": 1100,
     "electr_dhw_total": 800,
+    "cool_hc_total": 150,
 }
 
 _WEEKDAY_CODES = {name: code for code, name in WEEKDAY.items()}
@@ -89,6 +122,25 @@ _OP_MODE_HC_CODES = {name: code for code, name in OP_MODE_HC.items()}
 _SEASON_CODES = {name: code for code, name in SEASON_MODE.items()}
 _FAULT_CODES = {name: code for code, name in FAULT_CODES.items()}
 _CLOCK_BY_ADDR = {bytes.fromhex(p.command): key for key, p in CLOCK_PARAMS.items()}
+
+
+def _initial_data(param: WriteParamDef, value: float | str) -> bytes:
+    """Register bytes for a starting value, bypassing write ranges and flags.
+
+    Read-only registers have no range (min = max = 0) and refuse encoding.
+    """
+    match param.type:
+        case WriteType.TEMP5:
+            return (round(value * 10) & 0xFFFF).to_bytes(2, "big")
+        case WriteType.TEMP4:
+            return (round(value * 2560) & 0xFFFF).to_bytes(2, "big")
+        case WriteType.GRADIENT6:
+            return (round(value * 100) & 0xFFFF).to_bytes(2, "big")
+        case WriteType.CLEAN1:
+            return (round(value) & 0xFFFF).to_bytes(2, "big")
+        case WriteType.CLEAN0:
+            return bytes((round(value) & 0xFF,))
+    return bytes.fromhex(encode_value(param, value))  # OPMODE2
 
 
 def _encode_field(field: FieldDef, value: Any) -> str:
@@ -164,9 +216,7 @@ class SimulatedDevice:
             if key in CLOCK_PARAMS:
                 continue
             value = _PARAM_DEFAULTS.get(key, param.min)
-            self._regs[bytes.fromhex(param.command)] = bytes.fromhex(
-                encode_value(param, value)
-            )
+            self._regs[bytes.fromhex(param.command)] = _initial_data(param, value)
         for slot_key, slot in PROGRAM_SLOTS.items():
             window = _PROGRAM_DEFAULTS.get(slot_key, (None, None))
             data = bytes.fromhex(encode_slot(*window))
@@ -325,8 +375,6 @@ class SimulatedDevice:
                     "heat_request": 2 if running else 5,
                     "hc_stage": stage,
                     "defrost_evaporator": "10",
-                    "compressor": running,
-                    "heating_circuit_pump": running,
                 }
             case "sFan":
                 return {

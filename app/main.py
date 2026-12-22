@@ -27,6 +27,8 @@ from thzprotocol import (
     ThzConnectionError,
     ThzError,
     ThzProtocolError,
+    ThzUnknownCommandError,
+    ThzUnknownRegisterError,
     Transport,
 )
 from thzprotocol.programs import PROGRAM_SLOTS
@@ -39,6 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 _STATIC = Path(__file__).parent / "static"
 
 _basic = HTTPBasic(realm="lwz-thz-api")
+
+# A register this unit's firmware does not have (newer models answer more).
+_UNSUPPORTED = (ThzUnknownRegisterError, ThzUnknownCommandError)
 
 
 class ParamValue(BaseModel):
@@ -165,6 +170,7 @@ def create_app(
                     "min": p.min,
                     "max": p.max,
                     "step": p.step,
+                    "writable": p.writable,
                 }
                 for key, p in ALL_PARAMS.items()
             },
@@ -198,10 +204,15 @@ def create_app(
 
     @app.get("/api/energy", tags=["read"])
     async def get_energies() -> dict[str, Any]:
-        return {
-            key: {"value": await client.read_energy(key), "unit": m.unit}
-            for key, m in ENERGY.items()
-        }
+        """All meters; a meter the unit does not know has ``value: null``."""
+        result: dict[str, Any] = {}
+        for key, m in ENERGY.items():
+            try:
+                value = await client.read_energy(key)
+            except _UNSUPPORTED:
+                value = None
+            result[key] = {"value": value, "unit": m.unit}
+        return result
 
     @app.get("/api/energy/{key}", tags=["read"])
     async def get_energy(key: str) -> dict[str, Any]:
@@ -211,7 +222,14 @@ def create_app(
 
     @app.get("/api/params", tags=["read"])
     async def get_params() -> dict[str, Any]:
-        return {key: await client.read_param(key) for key in ALL_PARAMS}
+        """All parameters; one the unit does not know has the value ``null``."""
+        result: dict[str, Any] = {}
+        for key in ALL_PARAMS:
+            try:
+                result[key] = await client.read_param(key)
+            except _UNSUPPORTED:
+                result[key] = None
+        return result
 
     @app.get("/api/params/{key}", tags=["read"])
     async def get_param(key: str) -> dict[str, Any]:
