@@ -1,13 +1,53 @@
+# Based on github/gitignore Python.gitignore, trimmed to what this project uses
+
+# Byte-compiled / optimized files
 __pycache__/
-*.py[cod]
+*.py[codz]
+*$py.class
+*.so
+
+# Packaging / build output
+build/
+dist/
+wheels/
+*.egg-info/
+*.egg
+.eggs/
+MANIFEST
+
+# Virtual environments (uv.lock is committed on purpose)
 .venv/
+venv/
+env/
+ENV/
+
+# Test, coverage and tool caches
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-*.egg-info/
-.DS_Store
+.pytype/
+.hypothesis/
+.tox/
+.nox/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+.cache
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # Reference material (FHEM original, abandoned first attempt) — local only
 reference/

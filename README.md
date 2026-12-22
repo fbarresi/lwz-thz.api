@@ -17,7 +17,8 @@ immi / Robert Penz et al.).
 ## Run
 
 ```bash
-pip install -e .            # or: uv sync
+uv sync                     # installs dependencies from pyproject.toml (the project is run from the checkout, not installed)
+# without uv: pip install fastapi uvicorn pyserial pyserial-asyncio-fast
 export THZ_PORT=/dev/ttyUSB1          # or THZ_TCP=192.168.1.10:2000
 export THZ_USERNAME=admin THZ_PASSWORD=change-me
 uvicorn app.main:app --host 0.0.0.0 --port 8000     # or: python -m app
@@ -25,9 +26,25 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000     # or: python -m app
 
 Open `http://localhost:8000/` for the UI, `/docs` for the OpenAPI docs.
 
+### Try it without a heat pump
+
+Set `THZ_MOCK=1` instead of `THZ_PORT` / `THZ_TCP` to run against a built-in
+simulated device (`thzprotocol/simulator.py`):
+
+```bash
+THZ_MOCK=1 uvicorn app.main:app --port 8000          # PowerShell: $env:THZ_MOCK=1
+```
+
+The simulator speaks the real serial protocol (handshake, framing, checksums),
+so the whole stack runs unchanged. Status blocks drift over time (the
+compressor cycles every two minutes), and written parameters, weekly programs
+and the device clock keep their new values until the server stops. Writes still
+require the Basic-auth credentials.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `THZ_PORT` | – | serial device (`/dev/ttyUSB1`, `COM3`) |
+| `THZ_MOCK` | off | `1` = use the built-in simulated heat pump (no hardware) |
 | `THZ_TCP` | – | `host:port` of a ser2net endpoint (alternative to `THZ_PORT`) |
 | `THZ_BAUD` | `115200` | serial baudrate |
 | `THZ_USERNAME` / `THZ_PASSWORD` | `admin` / `admin` | HTTP Basic credentials for write endpoints — **change them** |
@@ -44,11 +61,8 @@ docker run -d -p 8000:8000 --device /dev/ttyUSB0 \
   fbarresi/lwz-thz-api:latest
 ```
 
-Or `docker compose up -d` (see `docker-compose.yml`). With a ser2net endpoint use
-`-e THZ_TCP=host:port` and no `--device`. The `Docker` workflow builds images
-for `linux/arm64,linux/amd64`
-(the equivalent of `docker buildx build --platform linux/arm64,linux/amd64 .`) and pushes them to Docker Hub on `main` (`latest`) and
-`v*` tags (needs repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`).
+Or `docker compose up -d` (see `docker-compose.yml`). 
+With a ser2net endpoint use `-e THZ_TCP=host:port` and no `--device`.
 
 ## API
 

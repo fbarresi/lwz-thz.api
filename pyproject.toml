@@ -1,6 +1,6 @@
 [project]
-name = "lwz-thz"
-version = "0.1.0"
+name = "lwz-thz-api"
+version = "1.0"
 description = "FastAPI service for Stiebel Eltron LWZ / Tecalor THZ heat pumps (serial protocol)"
 license = "GPL-2.0-only"
 requires-python = ">=3.13"

@@ -30,6 +30,7 @@ from thzprotocol import (
     Transport,
 )
 from thzprotocol.programs import PROGRAM_SLOTS
+from thzprotocol.simulator import SimulatedDevice, SimulatedTransport
 from thzprotocol.writeparams import ALL_PARAMS
 
 from .config import Settings
@@ -37,7 +38,7 @@ from .config import Settings
 _LOGGER = logging.getLogger(__name__)
 _STATIC = Path(__file__).parent / "static"
 
-_basic = HTTPBasic(realm="lwz-thz")
+_basic = HTTPBasic(realm="lwz-thz-api")
 
 
 class ParamValue(BaseModel):
@@ -78,6 +79,10 @@ def create_app(
     settings = settings or Settings.from_env()
 
     def default_factory(s: Settings) -> ThzClient:
+        if s.mock:
+            device = SimulatedDevice()  # shared, so state survives reconnects
+            _LOGGER.warning("THZ_MOCK is set: using a simulated heat pump")
+            return ThzClient(lambda: SimulatedTransport(device))
         return ThzClient(lambda: _make_transport(s))
 
     client = (client_factory or default_factory)(settings)
@@ -105,7 +110,7 @@ def create_app(
                     await task
             await client.disconnect()
 
-    app = FastAPI(title="LWZ / THZ API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="LWZ / THZ API", version="1.0", lifespan=lifespan)
     app.state.cache = {}
     app.state.client = client
 
@@ -134,7 +139,7 @@ def create_app(
             raise HTTPException(
                 401,
                 "invalid credentials",
-                headers={"WWW-Authenticate": 'Basic realm="lwz-thz"'},
+                headers={"WWW-Authenticate": 'Basic realm="lwz-thz-api"'},
             )
         return credentials.username
 

@@ -11,6 +11,9 @@ Write access (HTTP Basic auth; the defaults are for development only):
 
 Polling (disabled by default; 0 = off):
     THZ_POLL_INTERVAL  seconds between background refreshes of the status blocks
+
+Development without a device:
+    THZ_MOCK   1 = talk to a built-in simulated heat pump instead
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ class Settings:
     username: str
     password: str
     poll_interval: int
+    mock: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -37,4 +41,5 @@ class Settings:
             username=os.environ.get("THZ_USERNAME", "admin"),
             password=os.environ.get("THZ_PASSWORD", "admin"),
             poll_interval=int(os.environ.get("THZ_POLL_INTERVAL", "0")),
+            mock=os.environ.get("THZ_MOCK", "").lower() in ("1", "true", "yes", "on"),
         )
