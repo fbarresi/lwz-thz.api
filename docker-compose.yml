@@ -1,0 +1,13 @@
+services:
+  lwz-thz-api:
+    image: fbarresi/lwz-thz-api:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      THZ_PORT: /dev/ttyUSB0          # or THZ_TCP: "192.168.1.10:2000" (then drop devices)
+      THZ_USERNAME: admin
+      THZ_PASSWORD: change-me
+    devices:
+      - /dev/ttyUSB0:/dev/ttyUSB0

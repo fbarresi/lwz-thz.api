@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LWZ / THZ heat pump</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --mut:#6b7280; --acc:#0b6bcb; --ok:#15803d; --err:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; gap:1rem; align-items:center; padding:.75rem 1rem; background:#1d2330; color:#fff; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:1.1rem; margin:0; flex:1; }
+  nav { display:flex; gap:.25rem; padding:.5rem 1rem 0; flex-wrap:wrap; }
+  nav button { border:0; background:#e5e7eb; padding:.5rem 1rem; border-radius:6px 6px 0 0; cursor:pointer; }
+  nav button.active { background:var(--card); font-weight:600; }
+  main { padding:0 1rem 2rem; }
+  section { background:var(--card); padding:1rem; border-radius:0 6px 6px 6px; box-shadow:0 1px 2px #0002; display:none; }
+  section.active { display:block; }
+  .toolbar { display:flex; gap:.5rem; align-items:center; margin-bottom:.75rem; flex-wrap:wrap; }
+  button.btn { background:var(--acc); color:#fff; border:0; padding:.4rem .8rem; border-radius:4px; cursor:pointer; }
+  button.btn.secondary { background:#6b7280; }
+  button.btn:disabled { opacity:.5; cursor:not-allowed; }
+  select, input { padding:.3rem .4rem; border:1px solid #cbd5e1; border-radius:4px; font:inherit; }
+  table { border-collapse:collapse; width:100%; max-width:760px; }
+  th, td { text-align:left; padding:.3rem .5rem; border-bottom:1px solid #eef0f3; }
+  td.v { font-variant-numeric:tabular-nums; }
+  .on { color:var(--ok); font-weight:600; } .off { color:var(--mut); }
+  .mut { color:var(--mut); font-size:.85em; }
+  #status { padding:.4rem 1rem; }
+  #status.err { color:var(--err); } #status.ok { color:var(--ok); }
+  dialog { border:0; border-radius:8px; padding:1.25rem; box-shadow:0 8px 30px #0006; }
+  dialog form { display:grid; gap:.6rem; }
+  .locked .write { display:none; }
+  #login-info { font-size:.85em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LWZ / THZ heat pump <span id="fw" class="mut"></span></h1>
+  <span id="login-info"></span>
+  <button class="btn secondary" id="login-btn">Log in to edit</button>
+</header>
+<div id="status" class="mut"></div>
+<nav id="tabs"></nav>
+<main id="panels"></main>
+
+<dialog id="login">
+  <form method="dialog" id="login-form">
+    <strong>Authentication required for changes</strong>
+    <input id="u" placeholder="username" autocomplete="username" required>
+    <input id="p" type="password" placeholder="password" autocomplete="current-password" required>
+    <div class="toolbar">
+      <button class="btn" value="ok">Log in</button>
+      <button class="btn secondary" value="cancel" formnovalidate>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(x => x != null));
+  return e;
+};
+
+let auth = sessionStorage.getItem("auth");
+let meta;
+
+function setStatus(msg, cls = "") { const s = $("#status"); s.textContent = msg; s.className = cls; }
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (opts.write) headers.Authorization = auth;
+  if (opts.body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, { method: opts.method || "GET", headers, body: opts.body });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || r.statusText));
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+
+async function ensureLogin() {
+  if (auth) return true;
+  const dlg = $("#login");
+  dlg.showModal();
+  const result = await new Promise(res => dlg.addEventListener("close", () => res(dlg.returnValue), { once: true }));
+  if (result !== "ok") return false;
+  const candidate = "Basic " + btoa(`${$("#u").value}:${$("#p").value}`);
+  const r = await fetch("/api/auth/check", { headers: { Authorization: candidate } });
+  if (!r.ok) { setStatus("Login failed", "err"); return false; }
+  auth = candidate;
+  sessionStorage.setItem("auth", auth);
+  renderAuth();
+  setStatus("Logged in", "ok");
+  return true;
+}
+
+function renderAuth() {
+  document.body.classList.toggle("locked", !auth);
+  $("#login-btn").textContent = auth ? "Log out" : "Log in to edit";
+  $("#login-info").textContent = auth ? "editing enabled" : "read-only";
+}
+
+$("#login-btn").onclick = async () => {
+  if (auth) { auth = null; sessionStorage.removeItem("auth"); renderAuth(); }
+  else await ensureLogin();
+};
+
+async function write(path, body) {
+  if (!(await ensureLogin())) return null;
+  try {
+    const res = await api(path, { method: "PUT", write: true, body: JSON.stringify(body) });
+    setStatus("Saved (verified by read-back)", "ok");
+    return res;
+  } catch (e) {
+    if (e.status === 401) { auth = null; sessionStorage.removeItem("auth"); renderAuth(); }
+    setStatus("Error: " + e.message, "err");
+    return null;
+  }
+}
+
+async function guarded(fn) {
+  setStatus("Talking to the device…");
+  try { const r = await fn(); setStatus(""); return r; }
+  catch (e) { setStatus("Error: " + e.message, "err"); }
+}
+
+function fmt(v) {
+  if (v === true) return h("span", { class: "on" }, "on");
+  if (v === false) return h("span", { class: "off" }, "off");
+  if (v === null || v === undefined) return "–";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function kvTable(obj) {
+  const t = h("table");
+  for (const [k, v] of Object.entries(obj)) t.append(h("tr", {}, h("th", {}, k), h("td", { class: "v" }, fmt(v))));
+  return t;
+}
+
+// ---- panels ----
+const tabs = {};
+function addTab(id, title, build) {
+  const btn = h("button", { onclick: () => show(id) }, title);
+  const sec = h("section", { id: "p-" + id });
+  $("#tabs").append(btn); $("#panels").append(sec);
+  tabs[id] = { btn, sec, build, built: false };
+}
+function show(id) {
+  for (const [k, t] of Object.entries(tabs)) {
+    t.btn.classList.toggle("active", k === id); t.sec.classList.toggle("active", k === id);
+  }
+  const t = tabs[id];
+  if (!t.built) { t.built = true; t.build(t.sec); }
+}
+
+function blocksPanel(sec) {
+  const sel = h("select", {}, ...Object.keys(meta.blocks).map(k => h("option", {}, k)));
+  const out = h("div");
+  const load = () => guarded(async () => {
+    out.replaceChildren(kvTable(await api("/api/blocks/" + sel.value)));
+  });
+  sel.onchange = load;
+  sec.append(h("div", { class: "toolbar" }, sel, h("button", { class: "btn", onclick: load }, "Refresh")), out);
+  load();
+}
+
+function energyPanel(sec) {
+  const out = h("div");
+  const load = () => guarded(async () => {
+    const data = await api("/api/energy");
+    const t = h("table");
+    for (const [k, v] of Object.entries(data)) t.append(h("tr", {}, h("th", {}, k), h("td", { class: "v" }, `${v.value} ${v.unit}`)));
+    out.replaceChildren(t);
+  });
+  sec.append(h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: load }, "Refresh")), out);
+  load();
+}
+
+function paramsPanel(sec) {
+  const out = h("div");
+  const inputs = {};
+  const load = () => guarded(async () => {
+    const data = await api("/api/params");
+    const t = h("table");
+    for (const [k, v] of Object.entries(data)) {
+      const def = meta.params[k];
+      let input;
+      if (def.type === "2opmode") {
+        input = h("select", {}, ...["emergency", "standby", "day", "setback", "dhw", "automatic", "manual"].map(m => h("option", {}, m)));
+        input.value = v;
+      } else {
+        input = h("input", { type: "number", min: def.min, max: def.max, step: def.step, value: v, style: "width:7em" });
+      }
+      inputs[k] = input;
+      const range = def.type === "2opmode" ? "" : `${def.min}…${def.max}`;
+      const btn = h("button", { class: "btn write", onclick: async () => {
+        const raw = input.value;
+        const res = await write("/api/params/" + k, { value: def.type === "2opmode" ? raw : Number(raw) });
+        if (res) input.value = res.value;
+      } }, "Set");
+      t.append(h("tr", {}, h("th", {}, k), h("td", {}, input), h("td", { class: "mut" }, range), h("td", {}, btn)));
+    }
+    out.replaceChildren(t);
+  });
+  sec.append(h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: load }, "Refresh")), out);
+  load();
+}
+
+function programsPanel(sec) {
+  const out = h("div");
+  const load = () => guarded(async () => {
+    const data = await api("/api/programs");
+    const t = h("table");
+    t.append(h("tr", {}, h("th", {}, "program"), h("th", {}, "start"), h("th", {}, "end"), h("th")));
+    for (const [k, v] of Object.entries(data)) {
+      const s = h("input", { type: "time", value: v.start || "" });
+      const e = h("input", { type: "time", value: v.end || "" });
+      const btn = h("button", { class: "btn write", onclick: async () => {
+        const res = await write("/api/programs/" + k, { start: s.value || null, end: e.value || null });
+        if (res) { s.value = res.start || ""; e.value = res.end || ""; }
+      } }, "Set");
+      t.append(h("tr", {}, h("th", {}, k), h("td", {}, s), h("td", {}, e), h("td", {}, btn)));
+    }
+    out.replaceChildren(h("p", { class: "mut" }, "Mo–Su window; empty start/end disables the window."), t);
+  });
+  sec.append(h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: load }, "Refresh")), out);
+  load();
+}
+
+(async () => {
+  renderAuth();
+  try { meta = await api("/api/meta"); }
+  catch (e) { setStatus("Cannot load metadata: " + e.message, "err"); return; }
+  addTab("blocks", "Status", blocksPanel);
+  addTab("energy", "Energy", energyPanel);
+  addTab("params", "Parameters", paramsPanel);
+  addTab("programs", "Programs", programsPanel);
+  show("blocks");
+  api("/api/firmware").then(f => $("#fw").textContent = "firmware " + f.firmware).catch(() => {});
+})();
+</script>
+</body>
+</html>

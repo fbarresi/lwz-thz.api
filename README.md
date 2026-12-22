@@ -1,204 +1,109 @@
-# Stiebel Eltron LWZ / Tecalor THZ — Home Assistant Integration
+# Stiebel Eltron LWZ / Tecalor THZ — FastAPI service
 
-Home Assistant custom integration for **Stiebel Eltron LWZ** and **Tecalor
-THZ** integral heat pumps (e.g. LWZ/THZ 303/304/404) connected via their
-**serial service interface** (USB, 115200 baud) — no ISG/IP module required.
+[![CI](https://github.com/fbarresi/lwz-thz.api/actions/workflows/ci.yml/badge.svg)](https://github.com/fbarresi/lwz-thz.api/actions/workflows/ci.yml)
+[![Docker](https://github.com/fbarresi/lwz-thz.api/actions/workflows/docker.yml/badge.svg)](https://github.com/fbarresi/lwz-thz.api/actions/workflows/docker.yml)
+[![Docker Hub](https://img.shields.io/docker/pulls/fbarresi/lwz-thz-api?logo=docker)](https://hub.docker.com/r/fbarresi/lwz-thz-api)
+
+REST API and single-page web UI for **Stiebel Eltron LWZ** and **Tecalor THZ**
+heat pumps connected via their **serial service interface** (USB, 115200 baud,
+or a ser2net TCP endpoint). Forked from
+[mochlast/lwz-thz](https://github.com/mochlast/lwz-thz) (a Home Assistant
+integration); the protocol library (`thzprotocol/`) is kept, the Home Assistant
+parts are gone.
 
 Protocol knowledge is derived from the FHEM module 00_THZ.pm (GPL-2.0,
-immi / Robert Penz et al.). This project is a clean re-implementation, not a
-port: one declarative register table, strict telegram serialization, robust
-reconnect handling and per-group poll intervals.
+immi / Robert Penz et al.).
 
-## Features
+## Run
 
-- **~50 sensors**: all temperatures, pressures, humidity, fan speeds,
-  thermal/electrical power, flow rate, operating hours, fault memory
-- **~30 binary sensors**: compressor, pumps, booster stages, valves,
-  EVU release, defrost, filter-change and service indicators
-- **Compressor start diagnostics**: heating integral and the switch-on/off
-  hysteresis steps (sHC1) — they show how a start builds up
-- **Write access** (verified with read-back): operating mode, room and DHW
-  setpoints, fan stages, unscheduled ventilation, heating-curve parameters.
-  Ranges follow the Stiebel Eltron operating manuals rather than the narrower
-  FHEM constants, and the unit itself has the last word — see below.
-- **Control parameters** (disabled by default, enable to read and write):
-  hysteresis 1–5 and asymmetry, integral component, flow proportion HC1,
-  summer mode threshold and hysteresis, DHW setpoint for manual mode. These
-  decide when the compressor starts; here the narrower of FHEM and manual
-  range applies
-- **Passive cooling** (p75) as a select: off, exhaust air, supply air,
-  bypass module, summer cassette
-- **Solar** (option *Solar system installed*): collector, solar DHW and solar
-  flow temperature, solar pump, *Solar enabled* (p80) and the solar DHW
-  setpoint (p83)
-- **Device clock**: the unit's own clock (its time programs run on it) as a
-  timestamp sensor plus its offset to Home Assistant in minutes. A button
-  syncs it on demand and writes only the fields that are off (minute ≥ 2 min
-  off, hour e.g. when summer time was not switched, date across midnight) —
-  there is no automatic sync, call the button from an automation if wanted
-- **climate** entity (heating circuit thermostat) and **water_heater** entity
-- **12 energy/heat meters**, energy-dashboard ready
-- **Configurable poll intervals** per register group (status / parameters /
-  history / energy / clock) — the serial interface is served strictly one telegram
-  at a time, mirroring the field-proven FHEM timing
-- Config flow with connection test, options flow, diagnostics, en/de
-  translations
-- Extras in `dashboard/`: a control dashboard, FHEM-style graph dashboard
-  templates and a heating-curve custom card
+```bash
+pip install -e .            # or: uv sync
+export THZ_PORT=/dev/ttyUSB1          # or THZ_TCP=192.168.1.10:2000
+export THZ_USERNAME=admin THZ_PASSWORD=change-me
+uvicorn app.main:app --host 0.0.0.0 --port 8000     # or: python -m app
+```
 
-### Note: the "STB" bit
+Open `http://localhost:8000/` for the UI, `/docs` for the OpenAPI docs.
 
-FHEM reads byte 48 bit 2 of `sGlobal` as `STB` (Sicherheitstemperaturbegrenzer,
-safety temperature limiter) and gives no further meaning. On an LWZ 304 Trend
-(firmware 5.09) it switched on and off with `booster_stage_1` at the same poll
-while the booster drew power (2026-11-15, 13:31:39–16:16:30). So it is not a
-fault flag. It reads as "the booster circuit behind the STB is supplied". The
-entity is therefore named **Booster supply (STB)** with device class `power`.
-A tripped STB would most likely show as a booster stage on with this bit off.
-This is not yet confirmed.
+| Variable | Default | Meaning |
+|---|---|---|
+| `THZ_PORT` | – | serial device (`/dev/ttyUSB1`, `COM3`) |
+| `THZ_TCP` | – | `host:port` of a ser2net endpoint (alternative to `THZ_PORT`) |
+| `THZ_BAUD` | `115200` | serial baudrate |
+| `THZ_USERNAME` / `THZ_PASSWORD` | `admin` / `admin` | HTTP Basic credentials for write endpoints — **change them** |
+| `THZ_POLL_INTERVAL` | `0` (off) | seconds between background refreshes of all status blocks into a cache served by `?cached=true` |
 
-## Requirements
+The device is only contacted on request; telegrams are serialized with the
+protocol's required gaps, so a full refresh takes a while.
 
-- Home Assistant 2026.6 or newer
-- The heat pump's USB service port mapped into the HA container
-  (e.g. `devices: ["/dev/lwz304:/dev/lwz304"]` in docker-compose, ideally
-  via a udev alias) — or a ser2net bridge (TCP)
-- **Exclusive port access**: stop FHEM or any other reader first
+## Docker
 
-## Supported units
+```bash
+docker run -d -p 8000:8000 --device /dev/ttyUSB0 \
+  -e THZ_PORT=/dev/ttyUSB0 -e THZ_USERNAME=admin -e THZ_PASSWORD=change-me \
+  fbarresi/lwz-thz-api:latest
+```
 
-The service interface reports a firmware version but no model. The register
-tables come from FHEM's 4.39/5.39 profile; firmware differences are handled
-per version.
+Or `docker compose up -d` (see `docker-compose.yml`). With a ser2net endpoint use
+`-e THZ_TCP=host:port` and no `--device`. The `Docker` workflow builds images
+for `linux/arm64,linux/amd64`
+(the equivalent of `docker buildx build --platform linux/arm64,linux/amd64 .`) and pushes them to Docker Hub on `main` (`latest`) and
+`v*` tags (needs repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`).
 
-| Unit | Firmware | Status | Notes |
+## API
+
+Reads are open; writes need HTTP Basic auth.
+
+| Method | Path | Auth | CLI equivalent |
 |---|---|---|---|
-| Stiebel Eltron LWZ 304 Trend | 5.09 | Tested (maintainer's unit) | Reference for all features |
-| Tecalor THZ 5.5 eco | 7.02 | Tested by a user ([#3](https://github.com/mochlast/lwz-thz/issues/3)) | Compressor state from the display bit; Pel sent in W, converted to kW. *Evaporator ice monitor* and *EVU release* are not reliable yet |
-| Tecalor THZ 403 SOL | 4.39 | Tested by a user ([#5](https://github.com/mochlast/lwz-thz/issues/5)) | Solar values confirmed. Passive cooling (p75) offers only off / exhaust air / supply air; the option names are not confirmed on 4.x yet |
-| Other LWZ/THZ 30x/40x | 4.x, 5.x | Expected to work, not tested | |
-| LWZ/THZ with firmware 2.x | 2.06, 2.14 | Not supported | Different register layout |
+| GET | `/api/meta` | – | lists blocks, meters, params (type/min/max/step), programs |
+| GET | `/api/health` | – | |
+| GET | `/api/firmware` | – | `get sFirmware` |
+| GET | `/api/blocks`, `/api/blocks/{block}` | – | `get all` / `get <block>` |
+| GET | `/api/energy`, `/api/energy/{meter}` | – | `energy` |
+| GET | `/api/params`, `/api/params/{param}` | – | `params` |
+| GET | `/api/programs`, `/api/programs/{slot}` | – | weekly time windows (Mo–Su) |
+| GET | `/api/raw/{hexcommand}` | – | `raw` |
+| PUT | `/api/params/{param}` body `{"value": 21.5}` | **Basic** | `set` (verified by read-back) |
+| PUT | `/api/programs/{slot}` body `{"start":"06:00","end":"22:00"}` | **Basic** | |
 
-### Your unit is not in the list?
+`op_mode` takes a mode name (`automatic`, `day`, `setback`, `standby`, `dhw`,
+`manual`, `emergency`). Out-of-range values return 422; device unavailable 503;
+device/protocol errors 502.
 
-Please help to add it. Open an [issue](https://github.com/mochlast/lwz-thz/issues)
-with your model, its firmware (device page in Home Assistant) and a debug log
-with raw telegrams. You capture the log inside Home Assistant, also on
-Home Assistant OS, with no CLI and no free serial port:
+```bash
+curl localhost:8000/api/blocks/sGlobal
+curl -u admin:change-me -X PUT -H 'content-type: application/json' \
+     -d '{"value": 48}' localhost:8000/api/params/p04_dhw_temp_day
+```
 
-1. *Settings → Devices & services → LWZ/THZ → ⋮ → Enable debug logging*
-2. Leave it on for 30–60 minutes, ideally while the compressor starts or
-   stops (status values are read every 5 minutes by default).
-3. *⋮ → Disable debug logging*: the browser downloads the log. Lines like
-   `FB -> 8f fb fd a8 …` are the raw answers per command.
+## Web UI
 
-A diagnostics download (*⋮ → Download diagnostics*) with the compressor
-running and one with it stopped help as well.
+`/` shows status blocks, energy meters, parameters and programs. Everything
+can be viewed without login; pressing **Set** prompts for the Basic credentials
+(kept in the browser session only).
 
-## Installation
+## CLI
 
-### HACS (recommended)
+The original standalone CLI still works without the web service:
 
-This integration is part of the HACS default list, so no custom repository
-is needed:
-
-1. HACS → search for **Stiebel Eltron LWZ / Tecalor THZ**
-2. Download it, then restart Home Assistant
-
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mochlast&repository=lwz-thz&category=integration)
-
-### Manual
-
-Copy `custom_components/lwz_thz/` into your HA `config/custom_components/`
-directory and restart.
-
-### Setup
-
-Settings → Devices & Services → Add integration → *Stiebel Eltron LWZ /
-Tecalor THZ* → pick serial port (or ser2net host) — the connection is
-verified by reading the firmware version. The last step asks which unit this
-is: the service interface reports a firmware version but no model, so the
-name shown in the device registry cannot be detected. Model, poll intervals
-and HC2/solar support are all changeable later via the integration's
-*Configure* dialog.
-
-### Write ranges
-
-The entities offer what the operating manuals list — DHW setpoints, for
-instance, run from 10 to 65 °C ("WW-Soll-Tag", identical in the manuals for
-LWZ 304 Integral/Trend, LWZ 304/404 SOL and LWZ 5/8 CS Premium).
-
-**Your unit may accept less than that.** Its firmware enforces its own limits
-on the service interface, and they can be narrower than what its display
-offers. A LWZ 304 Trend on firmware 5.09 takes a DHW setpoint of 55.0 °C but
-refuses 56.0 and above — even though 65 can be dialled in at the unit itself.
-
-A refused value is never silently lost. Every write is read back, so:
-
-- the **water heater** card raises the error straight into the UI
-- a **number** entity snaps back to the value the pump reports, and the reason
-  lands in the log:
-  `writing p04_dhw_temp_day = 60.0 failed: device refused this value — …`
-
-Also worth knowing: above roughly 55 °C the compressor alone no longer reaches
-the target, and the electric booster (NE) runs — which costs a lot of
-electricity.
-
-## CLI (no Home Assistant required)
-
-The protocol layer is HA-independent and ships with a CLI for bring-up and
-debugging:
-
-```sh
-uv run scripts/thz_cli.py ports
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 get sFirmware sGlobal
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 get all --dump
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 energy all
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 params
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 set p07_fan_stage_day 2
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 get sTimedate
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 set clock_minute 27
-uv run scripts/thz_cli.py --port /dev/ttyUSB1 monitor --interval 60
+```bash
+python thz_cli.py ports
+python thz_cli.py --port /dev/ttyUSB1 get all
+python thz_cli.py --tcp 192.168.1.10:2000 set p04_dhw_temp_day 48
 ```
 
 ## Development
 
-Uses [uv](https://docs.astral.sh/uv/):
-
-```sh
-uv sync            # venv with dev dependencies (incl. HA test harness)
-uv run pytest -q   # 130+ tests: protocol golden tests, HA component tests
-uv run ruff check .
+```bash
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run pytest -q
 ```
 
-Repository layout:
-
-- `custom_components/lwz_thz/` — the integration
-  - `thzprotocol/` — HA-independent async protocol library (framing,
-    handshake, transports, register tables, CLI); extractable to PyPI
-- `scripts/thz_cli.py` — CLI wrapper
-- `tests/` — pytest suite
-- `dashboard/` — dashboard templates + heating-curve custom card. The
-  control dashboard (`heizung.json`) is a Lovelace template built on the
-  HACS cards **Mushroom**, **button-card** and **stack-in-card**; its
-  advanced settings (weekly time programs, unscheduled-ventilation
-  durations) open in **browser_mod** popups, so install browser_mod and
-  add its integration before importing the dashboard.
+Use HTTPS (e.g. a reverse proxy) when exposing the service: Basic auth sends
+credentials in clear text.
 
 ## Credits & License
 
-This integration stands on the shoulders of the FHEM community, which
-reverse-engineered and maintained the THZ/LWZ serial protocol for over a
-decade:
-
-- [00_THZ.pm](https://svn.fhem.de/trac/browser/trunk/fhem/FHEM/00_THZ.pm) —
-  the FHEM THZ module by *immi*, based on the protocol analysis by
-  [Robert Penz](https://robert.penz.name/heat-pump-lwz/)
-- [FHEM wiki: Tecalor THZ Wärmepumpe](https://wiki.fhem.de/wiki/Tecalor_THZ_W%C3%A4rmepumpe)
-- [FHEM forum thread](https://forum.fhem.de/index.php?topic=13132.0) —
-  years of register documentation and firmware findings
-
-License: [GPL-2.0](LICENSE) (inherited from the FHEM reference).
-
-*This project is not affiliated with Stiebel Eltron or Tecalor. Writing
-parameters to your heat pump is at your own risk.*
+GPL-2.0-only. See `LICENSE`.
